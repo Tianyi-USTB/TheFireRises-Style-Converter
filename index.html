@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Fire Rises Style Converter</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* --- 字体定义 (相对路径) --- */
+        @font-face { font-family: 'VCR'; src: url('./VCR.ttf') format('truetype'); }
+        @font-face { font-family: 'IPix'; src: url('./IPix.ttf') format('truetype'); }
+
+        /* --- 全局样式 --- */
+        body { 
+            background-color: #050505; 
+            color: #e5e7eb; 
+            font-family: 'VCR', 'IPix', monospace, sans-serif; 
+            overflow-x: hidden;
+        }
+        
+        .neon-title {
+            text-shadow: 0 0 10px rgba(192, 38, 211, 0.6), 0 0 20px rgba(192, 38, 211, 0.3);
+        }
+
+        /* --- 控件样式 --- */
+        /* 移除数字输入框的默认箭头 */
+        input[type=number]::-webkit-inner-spin-button, 
+        input[type=number]::-webkit-outer-spin-button { 
+            -webkit-appearance: none; 
+            margin: 0; 
+        }
+        input[type=number] { -moz-appearance: textfield; }
+
+        /* 自定义滑块 */
+        input[type=range] {
+            -webkit-appearance: none; 
+            width: 100%; 
+            background: transparent; 
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 14px;
+            width: 14px;
+            border-radius: 50%;
+            background: #d946ef; 
+            cursor: pointer;
+            margin-top: -5px; 
+            border: 2px solid #fff;
+            box-shadow: 0 0 5px #d946ef;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #374151;
+            border-radius: 2px;
+        }
+
+        input[type="color"] {
+            -webkit-appearance: none;
+            border: none;
+            width: 100%;
+            height: 28px;
+            padding: 0;
+            background: none;
+            cursor: pointer;
+        }
+
+        /* 滚动条 */
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: #1f2937; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 2px; }
+
+        /* --- 交互区域 --- */
+        .canvas-wrapper {
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background: #111;
+            border: 1px solid #333;
+            border-radius: 8px;
+            overflow: hidden;
+            /* 棋盘格背景 */
+            background-image: 
+                linear-gradient(45deg, #1a1a1a 25%, transparent 25%), 
+                linear-gradient(-45deg, #1a1a1a 25%, transparent 25%), 
+                linear-gradient(45deg, transparent 75%, #1a1a1a 75%), 
+                linear-gradient(-45deg, transparent 75%, #1a1a1a 75%);
+            background-size: 20px 20px;
+            height: 75vh;
+        }
+
+        /* 真实的 Canvas */
+        canvas {
+            display: block;
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            pointer-events: none; /* 让事件穿透到交互层 */
+        }
+
+        /* 交互层：绝对定位于 Canvas 上方，尺寸须与视觉上的 Canvas 完全一致 */
+        #interactionLayer {
+            position: absolute;
+            z-index: 10;
+            /* 边框用于调试，实际可透明 */
+            /* border: 1px solid rgba(255,0,0,0.3); */
+            cursor: crosshair;
+        }
+
+        /* 交互框 (Hit Boxes) */
+        .control-box {
+            position: absolute;
+            border: 1px dashed rgba(255, 255, 255, 0.3);
+            cursor: move;
+            transition: border-color 0.2s;
+            /* 确保框在中心 */
+            transform: translate(-50%, -50%); 
+        }
+        .control-box:hover, .control-box.active {
+            border: 1px solid #d946ef;
+            background-color: rgba(217, 70, 239, 0.1);
+            z-index: 20;
+        }
+        .control-box::after {
+            content: attr(data-label);
+            position: absolute;
+            top: -20px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 10px;
+            color: #d946ef;
+            white-space: nowrap;
+            display: none;
+            background: rgba(0,0,0,0.8);
+            padding: 2px 4px;
+            border-radius: 2px;
+        }
+        .control-box:hover::after, .control-box.active::after {
+            display: block;
+        }
+
+        .loader {
+            position: absolute; inset: 0; background: rgba(0,0,0,0.8);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 50; backdrop-filter: blur(4px);
+        }
+        .spinner {
+            width: 40px; height: 40px; border: 4px solid #d946ef;
+            border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* 列表项选中态 */
+        .text-item.active { border-color: #d946ef; background-color: rgba(217, 70, 239, 0.1); }
+        
+        /* 双向绑定输入框组样式 */
+        .input-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .num-input {
+            width: 45px;
+            background: #111;
+            border: 1px solid #4b5563;
+            border-radius: 4px;
+            color: #d946ef;
+            font-size: 12px;
+            text-align: center;
+            padding: 2px;
+        }
+        .num-input:focus { border-color: #d946ef; outline: none; }
+    </style>
+</head>
+<body class="flex flex-col items-center min-h-screen py-4">
+
+    <!-- 标题 -->
+    <header class="text-center mb-4 z-10">
+        <h1 class="text-3xl md:text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-purple-400 to-fuchsia-600 neon-title uppercase">
+            The Fire Rises
+        </h1>
+        <p class="text-gray-500 text-[10px] tracking-[0.3em] mt-1 uppercase">烈焰升腾</p>
+    </header>
+
+    <main class="w-full max-w-[1600px] px-4 flex flex-col lg:flex-row gap-4 items-start h-[calc(100vh-100px)]">
+        
+        <!-- 左侧：控制面板 (可滚动) -->
+        <div class="w-full lg:w-[350px] flex-shrink-0 flex flex-col gap-3 h-full overflow-y-auto custom-scrollbar pr-2 pb-10">
+            
+            <!-- 上传 -->
+            <div class="bg-gray-900 border border-gray-800 rounded-xl p-3 flex-shrink-0">
+                <label class="block w-full text-center py-4 border border-dashed border-gray-700 rounded-lg cursor-pointer hover:border-fuchsia-500 hover:bg-gray-800 transition-all group">
+                    <span class="text-gray-400 text-xs font-bold group-hover:text-fuchsia-400 uppercase tracking-widest">点击上传源图片</span>
+                    <input id="inpFile" type="file" class="hidden" accept="image/*">
+                </label>
+            </div>
+
+            <!-- 参数控制区 -->
+            <div id="controls" class="flex flex-col gap-3 opacity-50 pointer-events-none transition-opacity">
+                
+                <!-- 1. 扫描线 -->
+                <div class="bg-gray-900 border border-gray-800 rounded-xl p-3">
+                    <div class="flex items-center gap-2 mb-3">
+                        <div class="w-1.5 h-1.5 bg-fuchsia-500 rounded-full"></div>
+                        <h3 class="font-bold text-xs uppercase tracking-wider text-gray-300">滤镜参数</h3>
+                    </div>
+                    <div class="space-y-3">
+                        <!-- 封装的 Slider+Input 结构 -->
+                        <div>
+                            <div class="text-[10px] text-gray-500 mb-1">间距 (Gap)</div>
+                            <div class="input-group">
+                                <input type="range" id="rngGap" min="1" max="50" value="3">
+                                <input type="number" id="numGap" value="3" min="1" max="50" class="num-input">
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-gray-500 mb-1">粗细 (Thickness)</div>
+                            <div class="input-group">
+                                <input type="range" id="rngThick" min="1" max="30" value="2">
+                                <input type="number" id="numThick" value="2" min="1" max="30" class="num-input">
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-gray-500 mb-1">深度 (Opacity %)</div>
+                            <div class="input-group">
+                                <input type="range" id="rngOp" min="0" max="100" value="50">
+                                <input type="number" id="numOp" value="50" min="0" max="100" class="num-input">
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-gray-500 mb-1">故障散度 (Glitch px)</div>
+                            <div class="input-group">
+                                <input type="range" id="rngGlitch" min="0" max="100" value="0">
+                                <input type="number" id="numGlitch" value="0" min="0" max="100" class="num-input">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. Logo 设置 -->
+                <div class="bg-gray-900 border border-gray-800 rounded-xl p-3">
+                    <div class="flex justify-between items-center mb-3">
+                        <div class="flex items-center gap-2">
+                            <div class="w-1.5 h-1.5 bg-white rounded-full"></div>
+                            <h3 class="font-bold text-xs uppercase tracking-wider text-gray-300">Logo 配置</h3>
+                        </div>
+                        <input type="checkbox" id="chkLogo" class="accent-fuchsia-500 w-4 h-4 cursor-pointer">
+                    </div>
+
+                    <div id="logoOptions" class="hidden space-y-3 pt-2 border-t border-gray-800">
+                        <!-- 快捷预设按钮 -->
+                        <div class="grid grid-cols-4 gap-1 mb-2">
+                            <button class="pos-btn p-1 bg-gray-800 border border-gray-700 text-[10px] hover:bg-gray-700 rounded text-gray-400" data-pos="tl">左上</button>
+                            <button class="pos-btn p-1 bg-gray-800 border border-gray-700 text-[10px] hover:bg-gray-700 rounded text-gray-400" data-pos="tr">右上</button>
+                            <button class="pos-btn p-1 bg-gray-800 border border-gray-700 text-[10px] hover:bg-gray-700 rounded text-gray-400" data-pos="bl">左下</button>
+                            <button class="pos-btn p-1 bg-gray-800 border border-gray-700 text-[10px] hover:bg-gray-700 rounded text-fuchsia-400 border-fuchsia-500" data-pos="br">右下</button>
+                        </div>
+
+                        <div>
+                            <div class="text-[10px] text-gray-500 mb-1">大小 (Size %)</div>
+                            <div class="input-group">
+                                <input type="range" id="rngLogoSize" min="5" max="100" value="15">
+                                <input type="number" id="numLogoSize" value="15" min="5" max="100" class="num-input">
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-gray-500 mb-1">位置 X (%)</div>
+                            <div class="input-group">
+                                <input type="range" id="rngLogoX" min="0" max="100" value="95">
+                                <input type="number" id="numLogoX" value="95" min="0" max="100" class="num-input">
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-gray-500 mb-1">位置 Y (%)</div>
+                            <div class="input-group">
+                                <input type="range" id="rngLogoY" min="0" max="100" value="95">
+                                <input type="number" id="numLogoY" value="95" min="0" max="100" class="num-input">
+                            </div>
+                        </div>
+                        <div class="text-[10px] text-gray-600 text-center italic mt-1">* 可直接在预览图拖动 Logo</div>
+                    </div>
+                </div>
+
+                <!-- 3. 文字管理器 -->
+                <div class="bg-gray-900 border border-gray-800 rounded-xl p-3">
+                    <div class="flex justify-between items-center mb-3">
+                        <div class="flex items-center gap-2">
+                            <div class="w-1.5 h-1.5 bg-yellow-400 rounded-full"></div>
+                            <h3 class="font-bold text-xs uppercase tracking-wider text-gray-300">文字图层</h3>
+                        </div>
+                        <button id="btnAddText" class="bg-gray-800 hover:bg-gray-700 text-[10px] px-2 py-1 rounded border border-gray-600 active:border-yellow-400 transition-colors">
+                            + 新增
+                        </button>
+                    </div>
+
+                    <!-- 列表 -->
+                    <div id="textListContainer" class="space-y-2 max-h-[120px] overflow-y-auto custom-scrollbar mb-4 pr-1">
+                        <div class="text-gray-600 text-[10px] text-center py-2">无文字</div>
+                    </div>
+
+                    <!-- 选中项编辑 -->
+                    <div id="textEditor" class="hidden space-y-3 pt-3 border-t border-gray-800">
+                        <input type="text" id="inpTextContent" class="w-full bg-black border border-gray-700 rounded text-xs p-2 text-gray-300 focus:border-yellow-400 outline-none" placeholder="输入内容...">
+                        
+                        <div class="flex gap-2">
+                            <div class="w-1/4">
+                                <label class="text-[10px] text-gray-500 block mb-1">颜色</label>
+                                <input type="color" id="inpTextColor">
+                            </div>
+                            <div class="w-3/4">
+                                <div class="text-[10px] text-gray-500 mb-1">字号 (Size)</div>
+                                <div class="input-group">
+                                    <input type="range" id="rngTextSize" min="10" max="300" value="100">
+                                    <input type="number" id="numTextSize" value="100" min="10" max="300" class="num-input">
+                                </div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <div class="text-[10px] text-gray-500 mb-1">位置 X (%)</div>
+                            <div class="input-group">
+                                <input type="range" id="rngTextX" min="0" max="100" value="50">
+                                <input type="number" id="numTextX" value="50" min="0" max="100" class="num-input">
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-gray-500 mb-1">位置 Y (%)</div>
+                            <div class="input-group">
+                                <input type="range" id="rngTextY" min="0" max="100" value="50">
+                                <input type="number" id="numTextY" value="50" min="0" max="100" class="num-input">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 下载 -->
+                <button id="btnDownload" class="w-full py-3 bg-gradient-to-r from-purple-800 to-fuchsia-700 hover:from-purple-700 hover:to-fuchsia-600 text-white font-bold rounded-lg shadow-lg active:scale-95 transition-all text-sm tracking-widest mb-4">
+                    渲染并下载
+                </button>
+            </div>
+        </div>
+
+        <!-- 右侧：画布区域 -->
+        <div class="flex-1 w-full h-full flex flex-col items-center justify-center bg-gray-900/50 rounded-xl border border-gray-800 p-2">
+            
+            <div class="canvas-wrapper w-full h-full" id="canvasWrapper">
+                <!-- 初始提示 -->
+                <div id="welcomeMsg" class="text-center p-6 z-20">
+                    <div class="text-6xl mb-4 animate-pulse">📼</div>
+                    <p class="text-gray-500 uppercase tracking-widest text-xs">Waiting for Source...</p>
+                </div>
+                
+                <!-- 加载遮罩 -->
+                <div id="loader" class="loader hidden">
+                    <div class="spinner mb-3"></div>
+                    <p class="text-fuchsia-400 text-xs font-mono animate-pulse">RENDERING...</p>
+                </div>
+
+                <!-- 交互层 (Overlay) -->
+                <div id="interactionLayer"></div>
+
+                <!-- 真实画布 -->
+                <canvas id="mainCanvas" class="hidden"></canvas>
+            </div>
+            
+            <div class="w-full flex justify-between px-2 mt-2">
+                <p class="text-[10px] text-gray-500">提示：直接在画面上拖动文字或Logo可调整位置</p>
+                <p id="resInfo" class="text-[10px] text-gray-500 font-mono">0 x 0 px</p>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        // === 全局状态 ===
+        const state = {
+            srcImg: null,
+            logoImg: null,
+            // 滤镜
+            gap: 3,
+            thick: 2,
+            opacity: 0.5,
+            glitch: 0,
+            // Logo
+            logoEnabled: false,
+            logoUrl: './TheFireRises.png', // 相对路径
+            logoSize: 15, // 百分比
+            logoX: 95,    // 百分比
+            logoY: 95,    // 百分比
+            
+            // 文字
+            texts: [],
+            selectedTextId: null
+        };
+
+        // === DOM 缓存 ===
+        const els = {
+            wrapper: document.getElementById('canvasWrapper'),
+            overlay: document.getElementById('interactionLayer'),
+            canvas: document.getElementById('mainCanvas'),
+            loader: document.getElementById('loader'),
+            controls: document.getElementById('controls'),
+            welcome: document.getElementById('welcomeMsg'),
+            resInfo: document.getElementById('resInfo'),
+            inputs: {} // 动态填充
+        };
+
+        // 绑定 ID 辅助函数
+        function getEl(id) { return document.getElementById(id); }
+
+        // === 初始化 ===
+        async function init() {
+            // 加载字体
+            try {
+                const f1 = new FontFace('VCR', 'url(./VCR.ttf)');
+                const f2 = new FontFace('IPix', 'url(./IPix.ttf)');
+                await Promise.all([f1.load(), f2.load()]);
+                document.fonts.add(f1);
+                document.fonts.add(f2);
+            } catch(e) { console.log('Font load warning:', e); }
+
+            // 预载 Logo
+            const logo = new Image();
+            logo.onload = () => state.logoImg = logo;
+            logo.src = state.logoUrl;
+
+            // 绑定事件
+            setupEvents();
+        }
+
+        // === 双向绑定输入框逻辑 ===
+        function bindInputPair(rangeId, numId, stateKey, callback) {
+            const range = getEl(rangeId);
+            const num = getEl(numId);
+            
+            // Range -> Number & State
+            range.addEventListener('input', () => {
+                num.value = range.value;
+                updateStateValue(stateKey, range.value);
+                if(callback) callback();
+            });
+
+            // Number -> Range & State
+            num.addEventListener('input', () => {
+                let val = parseFloat(num.value);
+                // 边界检查
+                if(val < parseFloat(range.min)) val = parseFloat(range.min);
+                if(val > parseFloat(range.max)) val = parseFloat(range.max);
+                
+                range.value = val;
+                updateStateValue(stateKey, val);
+                if(callback) callback();
+            });
+        }
+
+        // 统一更新 State 的 helper
+        function updateStateValue(key, value) {
+            // Logo 坐标特殊处理
+            if (key === 'logoX') state.logoX = parseFloat(value);
+            else if (key === 'logoY') state.logoY = parseFloat(value);
+            else if (key === 'logoSize') state.logoSize = parseFloat(value);
+            
+            // 滤镜
+            else if (key === 'gap') state.gap = parseInt(value);
+            else if (key === 'thick') state.thick = parseInt(value);
+            else if (key === 'opacity') state.opacity = parseInt(value) / 100;
+            else if (key === 'glitch') state.glitch = parseInt(value);
+
+            // 文字坐标特殊处理 (针对选中的文字)
+            else if (state.selectedTextId) {
+                const text = state.texts.find(t => t.id === state.selectedTextId);
+                if (text) {
+                    if (key === 'textSize') text.size = parseInt(value);
+                    else if (key === 'textX') text.x = parseInt(value);
+                    else if (key === 'textY') text.y = parseInt(value);
+                }
+            }
+        }
+
+        // 手动更新输入框显示 (当拖动 Canvas 元素时调用)
+        function syncInputsFromState() {
+            // Logo
+            getEl('rngLogoX').value = getEl('numLogoX').value = Math.round(state.logoX);
+            getEl('rngLogoY').value = getEl('numLogoY').value = Math.round(state.logoY);
+            
+            // Text
+            if (state.selectedTextId) {
+                const t = state.texts.find(x => x.id === state.selectedTextId);
+                if(t) {
+                    getEl('rngTextX').value = getEl('numTextX').value = Math.round(t.x);
+                    getEl('rngTextY').value = getEl('numTextY').value = Math.round(t.y);
+                }
+            }
+        }
+
+        // === 事件设置 ===
+        function setupEvents() {
+            // 上传
+            getEl('inpFile').addEventListener('change', handleUpload);
+
+            // 滤镜绑定
+            bindInputPair('rngGap', 'numGap', 'gap', renderDebounced);
+            bindInputPair('rngThick', 'numThick', 'thick', renderDebounced);
+            bindInputPair('rngOp', 'numOp', 'opacity', renderDebounced);
+            bindInputPair('rngGlitch', 'numGlitch', 'glitch', renderDebounced);
+
+            // Logo 绑定
+            getEl('chkLogo').addEventListener('change', (e) => {
+                state.logoEnabled = e.target.checked;
+                getEl('logoOptions').classList.toggle('hidden', !state.logoEnabled);
+                updateOverlay();
+                render();
+            });
+            bindInputPair('rngLogoSize', 'numLogoSize', 'logoSize', () => { updateOverlay(); renderDebounced(); });
+            bindInputPair('rngLogoX', 'numLogoX', 'logoX', () => { updateOverlay(); renderDebounced(); });
+            bindInputPair('rngLogoY', 'numLogoY', 'logoY', () => { updateOverlay(); renderDebounced(); });
+
+            // Logo 预设按钮
+            document.querySelectorAll('.pos-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const pos = e.target.dataset.pos;
+                    const pad = 5;
+                    if(pos === 'tl') { state.logoX = pad; state.logoY = pad; }
+                    if(pos === 'tr') { state.logoX = 100-pad; state.logoY = pad; }
+                    if(pos === 'bl') { state.logoX = pad; state.logoY = 100-pad; }
+                    if(pos === 'br') { state.logoX = 100-pad; state.logoY = 100-pad; }
+                    syncInputsFromState(); // 更新输入框
+                    updateOverlay();
+                    render();
+                });
+            });
+
+            // 文字管理
+            getEl('btnAddText').addEventListener('click', addText);
+            // 绑定选中文字的编辑控件
+            getEl('inpTextContent').addEventListener('input', (e) => {
+                if(state.selectedTextId) {
+                    state.texts.find(t=>t.id===state.selectedTextId).content = e.target.value;
+                    renderTextList(); // 更新列表预览
+                    updateOverlay();  // 交互框大小可能变了
+                    render();
+                }
+            });
+            getEl('inpTextColor').addEventListener('input', (e) => {
+                if(state.selectedTextId) {
+                    state.texts.find(t=>t.id===state.selectedTextId).color = e.target.value;
+                    renderTextList(); // 更新列表颜色点
+                    render();
+                }
+            });
+            bindInputPair('rngTextSize', 'numTextSize', 'textSize', () => { updateOverlay(); renderDebounced(); });
+            bindInputPair('rngTextX', 'numTextX', 'textX', () => { updateOverlay(); renderDebounced(); });
+            bindInputPair('rngTextY', 'numTextY', 'textY', () => { updateOverlay(); renderDebounced(); });
+
+            // 下载
+            getEl('btnDownload').addEventListener('click', download);
+
+            // 窗口缩放时重置 Overlay 位置
+            window.addEventListener('resize', updateOverlay);
+        }
+
+        // === 核心：交互层与拖拽逻辑 ===
+        function updateOverlay() {
+            const overlay = els.overlay;
+            const canvas = els.canvas;
+            if(!state.srcImg || canvas.classList.contains('hidden')) return;
+
+            // 1. 同步 Overlay 尺寸与 Canvas 显示尺寸
+            overlay.style.width = canvas.clientWidth + 'px';
+            overlay.style.height = canvas.clientHeight + 'px';
+            overlay.innerHTML = ''; // 清空旧框
+
+            const scaleX = canvas.clientWidth / canvas.width;
+            const scaleY = canvas.clientHeight / canvas.height;
+            // 取最小缩放比，保持元素比例
+            const scaleDisplay = Math.min(scaleX, scaleY); // 这里可能需要优化，因为 object-fit: contain
+
+            // 实际上，object-fit: contain 会留白。我们需要计算 Canvas 在 CSS 里的真实内容区域。
+            // 简单起见，我们假设 canvas 元素的大小就是内容大小（因为我们在 parent flex center 了）
+            // 但是 canvas 的 clientWidth 可能会受到 max-width 限制。
+            // 更严谨的做法是基于图片的宽高比和容器宽高比来算。
+            
+            // 重新计算内容区域
+            const wrapperAspect = els.wrapper.clientWidth / els.wrapper.clientHeight;
+            const imgAspect = canvas.width / canvas.height;
+            let renderW, renderH, offsetX, offsetY;
+
+            if (wrapperAspect > imgAspect) {
+                // 高度占满，宽度有空余
+                renderH = els.wrapper.clientHeight;
+                renderW = renderH * imgAspect;
+            } else {
+                // 宽度占满，高度有空余
+                renderW = els.wrapper.clientWidth;
+                renderH = renderW / imgAspect;
+            }
+            // 修正 overlay 尺寸为真实的图片显示区域
+            overlay.style.width = renderW + 'px';
+            overlay.style.height = renderH + 'px';
+
+            // --- 生成 Logo 控制框 ---
+            if (state.logoEnabled && state.logoImg) {
+                const box = document.createElement('div');
+                box.className = 'control-box';
+                box.dataset.label = 'LOGO';
+                // 计算大小
+                const minDim = Math.min(canvas.width, canvas.height);
+                const lW = minDim * (state.logoSize / 100);
+                const lH = lW * (state.logoImg.height / state.logoImg.width);
+                
+                box.style.width = (lW / canvas.width * 100) + '%';
+                box.style.height = (lH / canvas.height * 100) + '%';
+                box.style.left = state.logoX + '%';
+                box.style.top = state.logoY + '%';
+                
+                makeDraggable(box, 'logo');
+                overlay.appendChild(box);
+            }
+
+            // --- 生成文字控制框 ---
+            state.texts.forEach(text => {
+                const box = document.createElement('div');
+                box.className = 'control-box ' + (text.id === state.selectedTextId ? 'active' : '');
+                box.dataset.label = 'TEXT';
+                
+                // 估算文字大小 (Canvas 还没画，我们大致估算)
+                const minDim = Math.min(canvas.width, canvas.height);
+                const fontSize = (text.size / 1000) * minDim * 2;
+                // 粗略估算宽高比，英文字符~0.6em，中文~1em。
+                const charLen = text.content.replace(/[^\x00-\xff]/g, "xx").length / 2;
+                const estW = fontSize * charLen; 
+                const estH = fontSize;
+
+                box.style.width = (estW / canvas.width * 100) + '%';
+                box.style.height = (estH / canvas.height * 100) + '%';
+                box.style.left = text.x + '%';
+                box.style.top = text.y + '%';
+
+                // 点击选中逻辑
+                box.addEventListener('mousedown', (e) => {
+                    if (state.selectedTextId !== text.id) {
+                        selectText(text.id);
+                    }
+                });
+
+                makeDraggable(box, 'text', text.id);
+                overlay.appendChild(box);
+            });
+        }
+
+        function makeDraggable(el, type, id) {
+            el.addEventListener('mousedown', startDrag);
+            
+            function startDrag(e) {
+                e.preventDefault();
+                const parent = el.parentElement;
+                const pRect = parent.getBoundingClientRect();
+                
+                // 记录鼠标在 box 内部的偏移百分比，防止跳动
+                // 简化：直接让 box 中心跟随鼠标
+                
+                function onMouseMove(e) {
+                    // 计算鼠标在 overlay 中的相对位置 (0-100%)
+                    let x = (e.clientX - pRect.left) / pRect.width * 100;
+                    let y = (e.clientY - pRect.top) / pRect.height * 100;
+
+                    // 限制边界
+                    x = Math.max(0, Math.min(100, x));
+                    y = Math.max(0, Math.min(100, y));
+
+                    // 实时移动 DOM
+                    el.style.left = x + '%';
+                    el.style.top = y + '%';
+
+                    // 更新 State
+                    if (type === 'logo') {
+                        state.logoX = x;
+                        state.logoY = y;
+                    } else if (type === 'text') {
+                        const t = state.texts.find(i => i.id === id);
+                        if(t) { t.x = x; t.y = y; }
+                    }
+
+                    // 更新输入框
+                    syncInputsFromState();
+                }
+
+                function onMouseUp() {
+                    document.removeEventListener('mousemove', onMouseMove);
+                    document.removeEventListener('mouseup', onMouseUp);
+                    // 拖拽结束后重新渲染 Canvas
+                    render(); 
+                }
+
+                document.addEventListener('mousemove', onMouseMove);
+                document.addEventListener('mouseup', onMouseUp);
+            }
+        }
+
+
+        // === 业务逻辑 ===
+        function handleUpload(e) {
+            const file = e.target.files[0];
+            if(!file) return;
+            const reader = new FileReader();
+            reader.onload = (evt) => {
+                const img = new Image();
+                img.onload = () => {
+                    state.srcImg = img;
+                    els.canvas.width = img.naturalWidth;
+                    els.canvas.height = img.naturalHeight;
+                    els.resInfo.innerText = `${img.naturalWidth} x ${img.naturalHeight} px`;
+                    
+                    els.welcome.classList.add('hidden');
+                    els.canvas.classList.remove('hidden');
+                    els.controls.classList.remove('opacity-50', 'pointer-events-none');
+                    
+                    updateOverlay();
+                    render();
+                };
+                img.src = evt.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // 文字增删改
+        function addText() {
+            const id = Date.now();
+            state.texts.push({
+                id, content: 'THE FIRE RISES', color: '#ffffff', size: 100, x: 50, y: 50
+            });
+            renderTextList();
+            selectText(id);
+            updateOverlay();
+            render();
+        }
+
+        function deleteText(id, e) {
+            e.stopPropagation();
+            state.texts = state.texts.filter(t => t.id !== id);
+            if(state.selectedTextId === id) {
+                state.selectedTextId = null;
+                getEl('textEditor').classList.add('hidden');
+            }
+            renderTextList();
+            updateOverlay();
+            render();
+        }
+
+        function selectText(id) {
+            state.selectedTextId = id;
+            renderTextList(); // 更新高亮
+            
+            const text = state.texts.find(t => t.id === id);
+            if(text) {
+                getEl('textEditor').classList.remove('hidden');
+                getEl('inpTextContent').value = text.content;
+                getEl('inpTextColor').value = text.color;
+                
+                // 手动触发 updateStateValue 更新 State 对应的 Input
+                // 这里需要直接赋值 Input
+                getEl('rngTextSize').value = getEl('numTextSize').value = text.size;
+                getEl('rngTextX').value = getEl('numTextX').value = Math.round(text.x);
+                getEl('rngTextY').value = getEl('numTextY').value = Math.round(text.y);
+            }
+        }
+
+        function renderTextList() {
+            const container = getEl('textListContainer');
+            container.innerHTML = '';
+            state.texts.forEach(text => {
+                const div = document.createElement('div');
+                div.className = `text-item flex justify-between items-center p-2 rounded border border-gray-700 bg-gray-800 cursor-pointer ${text.id === state.selectedTextId ? 'active' : ''}`;
+                div.onclick = () => selectText(text.id);
+                div.innerHTML = `
+                    <div class="flex items-center gap-2 overflow-hidden">
+                        <div class="w-3 h-3 rounded-full flex-shrink-0" style="background-color: ${text.color}"></div>
+                        <span class="text-xs text-gray-300 truncate font-mono">${text.content}</span>
+                    </div>
+                    <button class="text-gray-500 hover:text-red-400 p-1" onclick="deleteText(${text.id}, event)">×</button>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        // === 渲染引擎 ===
+        let debounceTimer;
+        function renderDebounced() {
+            if(debounceTimer) clearTimeout(debounceTimer);
+            els.loader.classList.remove('hidden');
+            debounceTimer = setTimeout(() => {
+                requestAnimationFrame(render);
+            }, 200);
+        }
+
+        function render() {
+            if (!state.srcImg) return;
+            const ctx = els.canvas.getContext('2d', { willReadFrequently: true });
+            const w = els.canvas.width;
+            const h = els.canvas.height;
+            const minDim = Math.min(w, h);
+
+            els.loader.classList.remove('hidden');
+
+            // 1. 底图 & RGB 故障
+            ctx.clearRect(0, 0, w, h);
+            if (state.glitch > 0) {
+                ctx.drawImage(state.srcImg, 0, 0);
+                const imageData = ctx.getImageData(0, 0, w, h);
+                const data = imageData.data;
+                const output = ctx.createImageData(w, h);
+                const out = output.data;
+                const off = state.glitch;
+                
+                for(let i=0; i<data.length; i+=4) {
+                    // 简易 RGB 偏移
+                    const rIdx = Math.max(0, i - off*4);
+                    const bIdx = Math.min(data.length-1, i + off*4);
+                    out[i] = data[rIdx];     // R
+                    out[i+1] = data[i+1];    // G
+                    out[i+2] = data[bIdx];   // B
+                    out[i+3] = 255;
+                }
+                ctx.putImageData(output, 0, 0);
+            } else {
+                ctx.drawImage(state.srcImg, 0, 0);
+            }
+
+            // 2. 渐变
+            ctx.save();
+            ctx.globalCompositeOperation = 'hard-light';
+            ctx.globalAlpha = 0.9;
+            const grad = ctx.createLinearGradient(0, 0, 0, h);
+            grad.addColorStop(0, '#581c87');
+            grad.addColorStop(0.5, '#c026d3');
+            grad.addColorStop(1, '#e879f9');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, w, h);
+            ctx.restore();
+
+            // 3. 扫描线
+            ctx.save();
+            ctx.globalCompositeOperation = 'multiply';
+            const gap = state.gap;
+            const thick = state.thick;
+            const pCan = document.createElement('canvas');
+            pCan.width = 1; pCan.height = gap + thick;
+            const pCtx = pCan.getContext('2d');
+            pCtx.fillStyle = `rgba(0,0,0,${state.opacity})`;
+            pCtx.fillRect(0, gap, 1, thick);
+            ctx.fillStyle = ctx.createPattern(pCan, 'repeat');
+            ctx.fillRect(0, 0, w, h);
+            ctx.restore();
+
+            // 4. Logo
+            if (state.logoEnabled && state.logoImg) {
+                const l = state.logoImg;
+                const lW = minDim * (state.logoSize / 100);
+                const lH = lW * (l.height / l.width);
+                // 中心点对齐
+                const lx = (w * state.logoX / 100) - (lW / 2);
+                const ly = (h * state.logoY / 100) - (lH / 2);
+
+                ctx.save();
+                ctx.shadowColor = "rgba(0,0,0,0.5)";
+                ctx.shadowBlur = minDim * 0.01;
+                ctx.drawImage(l, lx, ly, lW, lH);
+                ctx.restore();
+            }
+
+            // 5. 文字
+            if (state.texts.length > 0) {
+                ctx.save();
+                ctx.textBaseline = 'middle';
+                ctx.textAlign = 'center';
+                state.texts.forEach(t => {
+                    const size = (t.size / 1000) * minDim * 2;
+                    ctx.font = `${size}px 'VCR', 'IPix', monospace`;
+                    ctx.shadowColor = t.color;
+                    ctx.shadowBlur = size * 0.4;
+                    ctx.fillStyle = t.color;
+                    const tx = w * t.x / 100;
+                    const ty = h * t.y / 100;
+                    ctx.fillText(t.content, tx, ty);
+                });
+                ctx.restore();
+            }
+
+            els.loader.classList.add('hidden');
+        }
+
+        function download() {
+            if(!state.srcImg) return;
+            const a = document.createElement('a');
+            a.download = `FireRises_${Date.now()}.png`;
+            a.href = els.canvas.toDataURL();
+            a.click();
+        }
+
+        // 启动
+        init();
+    </script>
+</body>
+</html>
