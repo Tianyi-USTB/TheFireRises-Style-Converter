@@ -804,10 +804,11 @@
 
             els.loader.classList.remove('hidden');
 
-            // 1. 底图 & RGB 故障
+            // 1. 底图 & RGB 色散
             ctx.clearRect(0, 0, w, h);
             if (state.glitch > 0) {
                 ctx.drawImage(state.srcImg, 0, 0);
+
                 const imageData = ctx.getImageData(0, 0, w, h);
                 const data = imageData.data;
                 const output = ctx.createImageData(w, h);
@@ -815,13 +816,15 @@
                 const off = state.glitch;
                 
                 for(let i=0; i<data.length; i+=4) {
-                    // 简易 RGB 偏移
+                    // 计算偏移后的索引
                     const rIdx = Math.max(0, i - off*4);
-                    const bIdx = Math.min(data.length-1, i + off*4);
-                    out[i] = data[rIdx];     // R
-                    out[i+1] = data[i+1];    // G
-                    out[i+2] = data[bIdx];   // B
-                    out[i+3] = 255;
+                    const gIdx = i; // G通道不偏移
+                    const bIdx = Math.min(data.length-4, i + off*4);
+
+                    out[i]   = data[rIdx];   // R
+                    out[i+1] = data[gIdx+1]; // G
+                    out[i+2] = data[bIdx+2]; // B
+                    out[i+3] = data[i+3];    // 保持原A通道
                 }
                 ctx.putImageData(output, 0, 0);
             } else {
